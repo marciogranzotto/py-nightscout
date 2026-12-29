@@ -2,7 +2,8 @@
 import hashlib
 from typing import Any, Callable, Optional
 
-from aiohttp import ClientSession, ClientTimeout
+import dateutil.parser
+from aiohttp import ClientResponseError, ClientSession, ClientTimeout
 from .models import SGV, ProfileDefinitionSet, ServerStatus, Treatment, DeviceStatus
 
 
@@ -132,11 +133,36 @@ class Api(object):
                 post_treatments([{'eventType': 'Meal Bolus', 'carbs': 30,
                                   'enteredBy': 'py-nightscout',
                                   'created_at': '2017-03-07T09:38:35Z'}])
+            Every treatment needs a `created_at` in ISO 8601 with a
+            timezone. All entries are checked before anything is sent, so
+            one bad entry stops the whole batch.
             Writing requires an api_secret (or a token) with the
-            `api:treatments:create` permission.
+            `api:treatments:create` permission. The server also checks
+            `api:treatments:read` on every treatments route.
+
+        How the server handles writes:
+          - A matching `identifier` or `_id` replaces the stored record.
+            Without those or a client ID, so does the same `created_at` +
+            `eventType` + `carbs` + `insulin`, so two notes with the same
+            timestamp overwrite each other.
+          - If a batch fails part way, the earlier entries stay stored.
+          - `carbs` or `insulin` that is not a number (like "30g") is
+            dropped without an error.
+          - `preBolus` creates two records and moves the carbs to the
+            second, so post_treatment returns the one without carbs.
+          - This library does not retry. A caller who retries should resend
+            the same `created_at` so the server replaces instead of adding.
+          - Redirects are refused: a redirected POST either turns into a GET
+            (reporting success without writing) or resends the api secret
+            to the redirect target.
         Returns:
           A list of the created Treatments, as stored by the server
+        Raises:
+          ValueError: a treatment has no valid `created_at` with a timezone
+          ClientResponseError: the server answered with an error or redirect
         """
+        for treatment in treatments:
+            self._require_created_at(treatment)
         json = await self.__post("/api/v1/treatments", treatments)
 
         return [Treatment.new_from_json_dict(x) for x in json]
@@ -152,6 +178,20 @@ class Api(object):
         treatments = await self.post_treatments([treatment])
         return treatments[0]
 
+    @staticmethod
+    def _require_created_at(treatment: dict) -> None:
+        """Raise ValueError unless created_at is ISO 8601 with a timezone.
+
+        Without it the server silently uses its current time (or its own
+        timezone), so a retry would store a duplicate treatment.
+        """
+        try:
+            created_at = dateutil.parser.isoparse(treatment.get("created_at"))
+        except (TypeError, ValueError):
+            created_at = None
+        if created_at is None or created_at.tzinfo is None:
+            raise ValueError("created_at must be an ISO 8601 time with a timezone")
+
     async def __get(self, path):
         async def get(session: ClientSession):
             async with session.get(
@@ -165,8 +205,19 @@ class Api(object):
     async def __post(self, path, payload):
         async def post(session: ClientSession):
             async with session.post(
-                f"{self.server_url}{path}", json=payload, **self._api_kwargs
+                f"{self.server_url}{path}",
+                json=payload,
+                allow_redirects=False,
+                **self._api_kwargs,
             ) as response:
+                if 300 <= response.status < 400:
+                    raise ClientResponseError(
+                        response.request_info,
+                        response.history,
+                        status=response.status,
+                        message="Refusing to follow a redirect on POST",
+                        headers=response.headers,
+                    )
                 response.raise_for_status()
                 return await response.json()
 
