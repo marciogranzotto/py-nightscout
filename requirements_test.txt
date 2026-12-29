@@ -5,5 +5,3 @@ flake8
 pytest
 pytest-asyncio
 pytest-cov
-aioresponses
-pylint_strict_informational

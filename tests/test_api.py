@@ -4,14 +4,13 @@ import json
 from datetime import datetime
 from dateutil.tz import tzutc
 import dateutil.parser
-from aioresponses import aioresponses
 import pytz
 
 
 @pytest.fixture(name="api")
-def api_fixture() -> nightscout.Api:
+def api_fixture(server) -> nightscout.Api:
     """Creates Api fixture."""
-    return nightscout.Api("http://testns.example.com")
+    return nightscout.Api(server.url)
 
 
 sgv_response = json.loads(
@@ -32,122 +31,98 @@ device_status_response = json.loads(
 
 
 @pytest.mark.asyncio
-async def test_get_sgv(api: nightscout.Api):
+async def test_get_sgv(api: nightscout.Api, server):
     """Tests using external session."""
-    with aioresponses() as response:
-        response.get(
-            "http://testns.example.com/api/v1/entries/sgv.json",
-            payload=sgv_response,
-        )
-        entries = await api.get_sgvs()
-        assert 10 == len(entries)
-        assert 169 == entries[0].sgv
-        assert 9.4 == entries[0].sgv_mmol
-        assert -5.257 == entries[0].delta
-        assert -0.3 == entries[0].delta_mmol
-        assert "FortyFiveDown" == entries[0].direction
-        assert -5.257 == entries[0].delta
-        assert datetime(2020, 8, 5, 19, 1, 6, 533000, tzinfo=tzutc()) == entries[0].date
+    server.returns("/api/v1/entries/sgv.json", sgv_response)
+    entries = await api.get_sgvs()
+    assert 10 == len(entries)
+    assert 169 == entries[0].sgv
+    assert 9.4 == entries[0].sgv_mmol
+    assert -5.257 == entries[0].delta
+    assert -0.3 == entries[0].delta_mmol
+    assert "FortyFiveDown" == entries[0].direction
+    assert -5.257 == entries[0].delta
+    assert datetime(2020, 8, 5, 19, 1, 6, 533000, tzinfo=tzutc()) == entries[0].date
 
 
 @pytest.mark.asyncio
-async def test_get_treatments(api: nightscout.Api):
-    with aioresponses() as response:
-        response.get(
-            "http://testns.example.com/api/v1/treatments.json",
-            payload=treatments_response,
-        )
+async def test_get_treatments(api: nightscout.Api, server):
+    server.returns("/api/v1/treatments.json", treatments_response)
 
-        treatments = await api.get_treatments()
+    treatments = await api.get_treatments()
 
-        assert 3 == len(treatments)
-        assert "absolute" == treatments[0].temp
-        assert "Temp Basal" == treatments[0].eventType
-        timestamp = datetime(2017, 3, 7, 9, 38, 35, tzinfo=tzutc())
-        assert timestamp == treatments[0].timestamp
-        assert timestamp == treatments[0].created_at
+    assert 3 == len(treatments)
+    assert "absolute" == treatments[0].temp
+    assert "Temp Basal" == treatments[0].eventType
+    timestamp = datetime(2017, 3, 7, 9, 38, 35, tzinfo=tzutc())
+    assert timestamp == treatments[0].timestamp
+    assert timestamp == treatments[0].created_at
 
 
 @pytest.mark.asyncio
-async def test_get_profile(api: nightscout.Api):
-    with aioresponses() as response:
-        response.get(
-            "http://testns.example.com/api/v1/profile.json",
-            payload=profile_response,
-        )
+async def test_get_profile(api: nightscout.Api, server):
+    server.returns("/api/v1/profile.json", profile_response)
 
-        profile_definition_set = await api.get_profiles()
+    profile_definition_set = await api.get_profiles()
 
-        profile_definition = profile_definition_set.get_profile_definition_active_at(
-            datetime(2017, 3, 5, 0, 0, tzinfo=tzutc())
-        )
-        assert (
-            datetime(2017, 3, 2, 1, 37, tzinfo=tzutc()) == profile_definition.startDate
-        )
-        assert "mg/dl" == profile_definition.units
+    profile_definition = profile_definition_set.get_profile_definition_active_at(
+        datetime(2017, 3, 5, 0, 0, tzinfo=tzutc())
+    )
+    assert (
+        datetime(2017, 3, 2, 1, 37, tzinfo=tzutc()) == profile_definition.startDate
+    )
+    assert "mg/dl" == profile_definition.units
 
-        profile = profile_definition.get_default_profile()
-        assert pytz.timezone("US/Central") == profile.timezone
-        assert 4 == profile.dia
+    profile = profile_definition.get_default_profile()
+    assert pytz.timezone("US/Central") == profile.timezone
+    assert 4 == profile.dia
 
-        five_thirty_pm = datetime(2017, 3, 24, 17, 30)
-        five_thirty_pm = profile.timezone.localize(five_thirty_pm)
-        assert 0.6 == profile.basal.value_at_date(five_thirty_pm)
+    five_thirty_pm = datetime(2017, 3, 24, 17, 30)
+    five_thirty_pm = profile.timezone.localize(five_thirty_pm)
+    assert 0.6 == profile.basal.value_at_date(five_thirty_pm)
 
 
 @pytest.mark.asyncio
-async def test_server_status(api: nightscout.Api):
-    with aioresponses() as response:
-        response.get(
-            "http://testns.example.com/api/v1/status.json",
-            payload=server_status_response,
-        )
+async def test_server_status(api: nightscout.Api, server):
+    server.returns("/api/v1/status.json", server_status_response)
 
-        server_status = await api.get_server_status()
+    server_status = await api.get_server_status()
 
-        assert "ok" == server_status.status
-        assert "nightscout" == server_status.name
-        assert server_status.apiEnabled
-        assert "readable" == server_status.settings["authDefaultRoles"]
+    assert "ok" == server_status.status
+    assert "nightscout" == server_status.name
+    assert server_status.apiEnabled
+    assert "readable" == server_status.settings["authDefaultRoles"]
 
 
 @pytest.mark.asyncio
-async def test_devices_status(api: nightscout.Api):
-    with aioresponses() as response:
-        response.get(
-            "http://testns.example.com/api/v1/devicestatus.json",
-            payload=device_status_response,
-        )
+async def test_devices_status(api: nightscout.Api, server):
+    server.returns("/api/v1/devicestatus.json", device_status_response)
 
-        devices_status = await api.get_devices_status()
+    devices_status = await api.get_devices_status()
 
-        assert 10 == len(devices_status)
-        assert "Tomato" == devices_status[0].device
-        assert 20 == devices_status[0].uploader.battery
+    assert 10 == len(devices_status)
+    assert "Tomato" == devices_status[0].device
+    assert 20 == devices_status[0].uploader.battery
 
 
 @pytest.mark.asyncio
-async def test_latest_devices_status(api: nightscout.Api):
-    with aioresponses() as response:
-        response.get(
-            "http://testns.example.com/api/v1/devicestatus.json",
-            payload=device_status_response,
-        )
+async def test_latest_devices_status(api: nightscout.Api, server):
+    server.returns("/api/v1/devicestatus.json", device_status_response)
 
-        devices_status = await api.get_latest_devices_status()
+    devices_status = await api.get_latest_devices_status()
 
-        assert 2 == len(devices_status)
-        assert devices_status["Tomato"]
-        assert devices_status["samsung SM-N986B"]
-        assert (
-            dateutil.parser.parse("2021-10-30T22:36:31.901Z")
-            == devices_status["Tomato"].created_at
-        )
-        assert 20 == devices_status["Tomato"].uploader.battery
-        assert "BRIDGE" == devices_status["Tomato"].uploader.type
-        assert (
-            dateutil.parser.parse("2021-10-30T22:36:31.844Z")
-            == devices_status["samsung SM-N986B"].created_at
-        )
-        assert 69 == devices_status["samsung SM-N986B"].uploader.battery
-        assert "PHONE" == devices_status["samsung SM-N986B"].uploader.type
+    assert 2 == len(devices_status)
+    assert devices_status["Tomato"]
+    assert devices_status["samsung SM-N986B"]
+    assert (
+        dateutil.parser.parse("2021-10-30T22:36:31.901Z")
+        == devices_status["Tomato"].created_at
+    )
+    assert 20 == devices_status["Tomato"].uploader.battery
+    assert "BRIDGE" == devices_status["Tomato"].uploader.type
+    assert (
+        dateutil.parser.parse("2021-10-30T22:36:31.844Z")
+        == devices_status["samsung SM-N986B"].created_at
+    )
+    assert 69 == devices_status["samsung SM-N986B"].uploader.battery
+    assert "PHONE" == devices_status["samsung SM-N986B"].uploader.type
