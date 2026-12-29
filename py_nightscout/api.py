@@ -3,7 +3,12 @@ import hashlib
 from typing import Any, Callable, Optional
 
 import dateutil.parser
-from aiohttp import ClientResponseError, ClientSession, ClientTimeout
+from aiohttp import (
+    ClientPayloadError,
+    ClientResponseError,
+    ClientSession,
+    ClientTimeout,
+)
 from .models import SGV, ProfileDefinitionSet, ServerStatus, Treatment, DeviceStatus
 
 
@@ -145,6 +150,9 @@ class Api(object):
             Without those or a client ID, so does the same `created_at` +
             `eventType` + `carbs` + `insulin`, so two notes with the same
             timestamp overwrite each other.
+          - If an entry has an `eventTime`, the server uses it instead of
+            `created_at`. It is not checked here, so leave it out or make
+            sure it has a timezone too.
           - If a batch fails part way, the earlier entries stay stored.
           - `carbs` or `insulin` that is not a number (like "30g") is
             dropped without an error.
@@ -173,9 +181,17 @@ class Api(object):
           treatment:
             A treatment dict in Nightscout format, see post_treatments.
         Returns:
-          The created Treatment, as stored by the server
+          The created Treatment, as stored by the server. If the server
+          stores more than one (e.g. when `preBolus` is set), only the
+          first is returned; use post_treatments to get all.
+        Raises:
+          ClientPayloadError: the server accepted the request but returned
+            no treatment, so it may or may not have been stored
+          See post_treatments for the other errors.
         """
         treatments = await self.post_treatments([treatment])
+        if not treatments:
+            raise ClientPayloadError("Nightscout did not return the created treatment")
         return treatments[0]
 
     @staticmethod

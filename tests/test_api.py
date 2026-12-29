@@ -198,6 +198,18 @@ async def test_post_treatment_error(api: nightscout.Api, server):
 
 
 @pytest.mark.asyncio
+async def test_post_treatment_empty_response(api: nightscout.Api, server):
+    """An empty reply raises a clear error instead of an IndexError."""
+    from aiohttp import ClientPayloadError
+
+    server.returns(TREATMENTS_PATH, [], method="POST")
+    with pytest.raises(ClientPayloadError):
+        await api.post_treatment(
+            {"eventType": "Note", "created_at": "2017-03-07T09:38:35Z"}
+        )
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
 async def test_post_treatment_refuses_redirect(status):
     """A redirected POST must fail instead of following the redirect."""
