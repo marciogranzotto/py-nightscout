@@ -4,14 +4,13 @@ import json
 from datetime import datetime
 from dateutil.tz import tzutc
 import dateutil.parser
-from aioresponses import aioresponses
 import pytz
 
 
 @pytest.fixture(name="api")
-def api_fixture() -> nightscout.Api:
+def api_fixture(server) -> nightscout.Api:
     """Creates Api fixture."""
-    return nightscout.Api("http://testns.example.com")
+    return nightscout.Api(server.url)
 
 
 sgv_response = json.loads(
@@ -32,129 +31,108 @@ device_status_response = json.loads(
 
 
 @pytest.mark.asyncio
-async def test_get_sgv(api: nightscout.Api):
+async def test_get_sgv(api: nightscout.Api, server):
     """Tests using external session."""
-    with aioresponses() as response:
-        response.get(
-            "http://testns.example.com/api/v1/entries/sgv.json",
-            payload=sgv_response,
-        )
-        entries = await api.get_sgvs()
-        assert 10 == len(entries)
-        assert 169 == entries[0].sgv
-        assert 9.4 == entries[0].sgv_mmol
-        assert -5.257 == entries[0].delta
-        assert -0.3 == entries[0].delta_mmol
-        assert "FortyFiveDown" == entries[0].direction
-        assert -5.257 == entries[0].delta
-        assert datetime(2020, 8, 5, 19, 1, 6, 533000, tzinfo=tzutc()) == entries[0].date
+    server.returns("/api/v1/entries/sgv.json", sgv_response)
+    entries = await api.get_sgvs()
+    assert 10 == len(entries)
+    assert 169 == entries[0].sgv
+    assert 9.4 == entries[0].sgv_mmol
+    assert -5.257 == entries[0].delta
+    assert -0.3 == entries[0].delta_mmol
+    assert "FortyFiveDown" == entries[0].direction
+    assert -5.257 == entries[0].delta
+    assert datetime(2020, 8, 5, 19, 1, 6, 533000, tzinfo=tzutc()) == entries[0].date
 
 
 @pytest.mark.asyncio
-async def test_get_treatments(api: nightscout.Api):
-    with aioresponses() as response:
-        response.get(
-            "http://testns.example.com/api/v1/treatments.json",
-            payload=treatments_response,
-        )
+async def test_get_treatments(api: nightscout.Api, server):
+    server.returns("/api/v1/treatments.json", treatments_response)
 
-        treatments = await api.get_treatments()
+    treatments = await api.get_treatments()
 
-        assert 3 == len(treatments)
-        assert "absolute" == treatments[0].temp
-        assert "Temp Basal" == treatments[0].eventType
-        timestamp = datetime(2017, 3, 7, 9, 38, 35, tzinfo=tzutc())
-        assert timestamp == treatments[0].timestamp
-        assert timestamp == treatments[0].created_at
+    assert 3 == len(treatments)
+    assert "absolute" == treatments[0].temp
+    assert "Temp Basal" == treatments[0].eventType
+    timestamp = datetime(2017, 3, 7, 9, 38, 35, tzinfo=tzutc())
+    assert timestamp == treatments[0].timestamp
+    assert timestamp == treatments[0].created_at
 
 
 @pytest.mark.asyncio
-async def test_get_profile(api: nightscout.Api):
-    with aioresponses() as response:
-        response.get(
-            "http://testns.example.com/api/v1/profile.json",
-            payload=profile_response,
-        )
+async def test_get_profile(api: nightscout.Api, server):
+    server.returns("/api/v1/profile.json", profile_response)
 
-        profile_definition_set = await api.get_profiles()
+    profile_definition_set = await api.get_profiles()
 
-        profile_definition = profile_definition_set.get_profile_definition_active_at(
-            datetime(2017, 3, 5, 0, 0, tzinfo=tzutc())
-        )
-        assert (
-            datetime(2017, 3, 2, 1, 37, tzinfo=tzutc()) == profile_definition.startDate
-        )
-        assert "mg/dl" == profile_definition.units
+    profile_definition = profile_definition_set.get_profile_definition_active_at(
+        datetime(2017, 3, 5, 0, 0, tzinfo=tzutc())
+    )
+    assert (
+        datetime(2017, 3, 2, 1, 37, tzinfo=tzutc()) == profile_definition.startDate
+    )
+    assert "mg/dl" == profile_definition.units
 
-        profile = profile_definition.get_default_profile()
-        assert pytz.timezone("US/Central") == profile.timezone
-        assert 4 == profile.dia
+    profile = profile_definition.get_default_profile()
+    assert pytz.timezone("US/Central") == profile.timezone
+    assert 4 == profile.dia
 
-        five_thirty_pm = datetime(2017, 3, 24, 17, 30)
-        five_thirty_pm = profile.timezone.localize(five_thirty_pm)
-        assert 0.6 == profile.basal.value_at_date(five_thirty_pm)
+    five_thirty_pm = datetime(2017, 3, 24, 17, 30)
+    five_thirty_pm = profile.timezone.localize(five_thirty_pm)
+    assert 0.6 == profile.basal.value_at_date(five_thirty_pm)
 
 
 @pytest.mark.asyncio
-async def test_server_status(api: nightscout.Api):
-    with aioresponses() as response:
-        response.get(
-            "http://testns.example.com/api/v1/status.json",
-            payload=server_status_response,
-        )
+async def test_server_status(api: nightscout.Api, server):
+    server.returns("/api/v1/status.json", server_status_response)
 
-        server_status = await api.get_server_status()
+    server_status = await api.get_server_status()
 
-        assert "ok" == server_status.status
-        assert "nightscout" == server_status.name
-        assert server_status.apiEnabled
-        assert "readable" == server_status.settings["authDefaultRoles"]
+    assert "ok" == server_status.status
+    assert "nightscout" == server_status.name
+    assert server_status.apiEnabled
+    assert "readable" == server_status.settings["authDefaultRoles"]
 
 
 @pytest.mark.asyncio
-async def test_devices_status(api: nightscout.Api):
-    with aioresponses() as response:
-        response.get(
-            "http://testns.example.com/api/v1/devicestatus.json",
-            payload=device_status_response,
-        )
+async def test_devices_status(api: nightscout.Api, server):
+    server.returns("/api/v1/devicestatus.json", device_status_response)
 
-        devices_status = await api.get_devices_status()
+    devices_status = await api.get_devices_status()
 
-        assert 10 == len(devices_status)
-        assert "Tomato" == devices_status[0].device
-        assert 20 == devices_status[0].uploader.battery
+    assert 10 == len(devices_status)
+    assert "Tomato" == devices_status[0].device
+    assert 20 == devices_status[0].uploader.battery
 
 
 @pytest.mark.asyncio
-async def test_latest_devices_status(api: nightscout.Api):
-    with aioresponses() as response:
-        response.get(
-            "http://testns.example.com/api/v1/devicestatus.json",
-            payload=device_status_response,
-        )
+async def test_latest_devices_status(api: nightscout.Api, server):
+    server.returns("/api/v1/devicestatus.json", device_status_response)
 
-        devices_status = await api.get_latest_devices_status()
+    devices_status = await api.get_latest_devices_status()
 
-        assert 2 == len(devices_status)
-        assert devices_status["Tomato"]
-        assert devices_status["samsung SM-N986B"]
-        assert (
-            dateutil.parser.parse("2021-10-30T22:36:31.901Z")
-            == devices_status["Tomato"].created_at
-        )
-        assert 20 == devices_status["Tomato"].uploader.battery
-        assert "BRIDGE" == devices_status["Tomato"].uploader.type
-        assert (
-            dateutil.parser.parse("2021-10-30T22:36:31.844Z")
-            == devices_status["samsung SM-N986B"].created_at
-        )
-        assert 69 == devices_status["samsung SM-N986B"].uploader.battery
-        assert "PHONE" == devices_status["samsung SM-N986B"].uploader.type
+    assert 2 == len(devices_status)
+    assert devices_status["Tomato"]
+    assert devices_status["samsung SM-N986B"]
+    assert (
+        dateutil.parser.parse("2021-10-30T22:36:31.901Z")
+        == devices_status["Tomato"].created_at
+    )
+    assert 20 == devices_status["Tomato"].uploader.battery
+    assert "BRIDGE" == devices_status["Tomato"].uploader.type
+    assert (
+        dateutil.parser.parse("2021-10-30T22:36:31.844Z")
+        == devices_status["samsung SM-N986B"].created_at
+    )
+    assert 69 == devices_status["samsung SM-N986B"].uploader.battery
+    assert "PHONE" == devices_status["samsung SM-N986B"].uploader.type
+
+
+TREATMENTS_PATH = "/api/v1/treatments"
 
 
 @pytest.mark.asyncio
-async def test_post_treatments(api: nightscout.Api):
+async def test_post_treatments(api: nightscout.Api, server):
     treatment = {
         "eventType": "Meal Bolus",
         "carbs": 30,
@@ -167,58 +145,56 @@ async def test_post_treatments(api: nightscout.Api):
         "enteredBy": "py-nightscout",
         "created_at": "2017-03-07T09:40:00Z",
     }
-    with aioresponses() as response:
-        response.post(
-            "http://testns.example.com/api/v1/treatments",
-            payload=[
-                {"_id": "58be816483ab6d6632419690", **treatment},
-                {"_id": "58be816483ab6d6632419691", **note},
-            ],
-        )
-        treatments = await api.post_treatments([treatment, note])
-        assert 2 == len(treatments)
-        assert "Meal Bolus" == treatments[0].eventType
-        assert 30 == treatments[0].carbs
-        assert "Pizza" == treatments[1].notes
-        timestamp = datetime(2017, 3, 7, 9, 38, 35, tzinfo=tzutc())
-        assert timestamp == treatments[0].created_at
-        request = list(response.requests.values())[0][0]
-        assert [treatment, note] == request.kwargs["json"]
+    server.returns(
+        TREATMENTS_PATH,
+        [
+            {"_id": "58be816483ab6d6632419690", **treatment},
+            {"_id": "58be816483ab6d6632419691", **note},
+        ],
+        method="POST",
+    )
+    treatments = await api.post_treatments([treatment, note])
+    assert 2 == len(treatments)
+    assert "Meal Bolus" == treatments[0].eventType
+    assert 30 == treatments[0].carbs
+    assert "Pizza" == treatments[1].notes
+    timestamp = datetime(2017, 3, 7, 9, 38, 35, tzinfo=tzutc())
+    assert timestamp == treatments[0].created_at
+    assert 1 == len(server.requests)
+    assert [treatment, note] == server.requests[0]["json"]
 
 
 @pytest.mark.asyncio
-async def test_post_treatment_with_secret():
-    api = nightscout.Api("http://testns.example.com", api_secret="secret")
+async def test_post_treatment_with_secret(server):
+    api = nightscout.Api(server.url, api_secret="secret")
     treatment = {
         "eventType": "Correction Bolus",
         "insulin": 1.5,
         "created_at": "2017-03-07T09:38:35Z",
     }
-    with aioresponses() as response:
-        response.post(
-            "http://testns.example.com/api/v1/treatments",
-            payload=[{"_id": "58be816483ab6d6632419692", **treatment}],
-        )
-        result = await api.post_treatment(treatment)
-        assert "Correction Bolus" == result.eventType
-        assert 1.5 == result.insulin
-        request = list(response.requests.values())[0][0]
-        assert (
-            "e5e9fa1ba31ecd1ae84f75caaa474f3a663f05f4"
-            == request.kwargs["headers"]["api-secret"]
-        )
+    server.returns(
+        TREATMENTS_PATH,
+        [{"_id": "58be816483ab6d6632419692", **treatment}],
+        method="POST",
+    )
+    result = await api.post_treatment(treatment)
+    assert "Correction Bolus" == result.eventType
+    assert 1.5 == result.insulin
+    assert (
+        "e5e9fa1ba31ecd1ae84f75caaa474f3a663f05f4"
+        == server.requests[0]["headers"]["api-secret"]
+    )
 
 
 @pytest.mark.asyncio
-async def test_post_treatment_error(api: nightscout.Api):
+async def test_post_treatment_error(api: nightscout.Api, server):
     from aiohttp import ClientResponseError
 
-    with aioresponses() as response:
-        response.post("http://testns.example.com/api/v1/treatments", status=401)
-        with pytest.raises(ClientResponseError):
-            await api.post_treatment(
-                {"eventType": "Note", "created_at": "2017-03-07T09:38:35Z"}
-            )
+    server.returns(TREATMENTS_PATH, {}, method="POST", status=401)
+    with pytest.raises(ClientResponseError):
+        await api.post_treatment(
+            {"eventType": "Note", "created_at": "2017-03-07T09:38:35Z"}
+        )
 
 
 @pytest.mark.asyncio
@@ -239,16 +215,16 @@ async def test_post_treatment_refuses_redirect(status):
         return web.json_response([{"eventType": "Note"}])
 
     app = web.Application()
-    app.router.add_post("/api/v1/treatments", redirect)
+    app.router.add_post(TREATMENTS_PATH, redirect)
     app.router.add_route("*", "/elsewhere", elsewhere)
-    async with TestServer(app) as server:
-        api = nightscout.Api(str(server.make_url("/")), api_secret="secret")
+    async with TestServer(app) as test_server:
+        api = nightscout.Api(str(test_server.make_url("/")), api_secret="secret")
         with pytest.raises(ClientResponseError) as err:
             await api.post_treatment(
                 {"eventType": "Note", "created_at": "2017-03-07T09:38:35Z"}
             )
     assert status == err.value.status
-    assert ["POST /api/v1/treatments"] == hits
+    assert [f"POST {TREATMENTS_PATH}"] == hits
 
 
 @pytest.mark.asyncio
@@ -257,16 +233,17 @@ async def test_post_treatment_refuses_redirect(status):
     [None, "not a time", "2017-03-07T09:38:35", 1488879515],
     ids=["missing", "unreadable", "no-timezone", "not-a-string"],
 )
-async def test_post_treatments_requires_created_at(api: nightscout.Api, created_at):
+async def test_post_treatments_requires_created_at(
+    api: nightscout.Api, server, created_at
+):
     """Every entry needs created_at with a timezone; nothing is sent otherwise."""
     good = {"eventType": "Note", "created_at": "2017-03-07T09:38:35Z"}
     bad = {"eventType": "Note"}
     if created_at is not None:
         bad["created_at"] = created_at
-    with aioresponses() as response:
-        with pytest.raises(ValueError):
-            await api.post_treatments([good, bad])
-        assert not response.requests
+    with pytest.raises(ValueError):
+        await api.post_treatments([good, bad])
+    assert not server.requests
 
 
 def test_treatment_insulin_injections():
