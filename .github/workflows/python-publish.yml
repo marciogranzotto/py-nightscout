@@ -34,6 +34,13 @@ jobs:
         pip install build
     - name: Build package
       run: python -m build
+    - name: Check that the release tag matches the package version
+      run: |
+        version="${GITHUB_REF_NAME#v}"
+        if [ ! -f "dist/py_nightscout-${version}.tar.gz" ]; then
+          echo "::error::Release tag ${GITHUB_REF_NAME} does not match the built package $(cd dist && echo *.tar.gz). Update the version in setup.py."
+          exit 1
+        fi
     - name: Publish package
       uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
       with:
