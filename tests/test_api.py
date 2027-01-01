@@ -126,3 +126,140 @@ async def test_latest_devices_status(api: nightscout.Api, server):
     )
     assert 69 == devices_status["samsung SM-N986B"].uploader.battery
     assert "PHONE" == devices_status["samsung SM-N986B"].uploader.type
+
+
+TREATMENTS_PATH = "/api/v1/treatments"
+
+
+@pytest.mark.asyncio
+async def test_post_treatments(api: nightscout.Api, server):
+    treatment = {
+        "eventType": "Meal Bolus",
+        "carbs": 30,
+        "enteredBy": "py-nightscout",
+        "created_at": "2017-03-07T09:38:35Z",
+    }
+    note = {
+        "eventType": "Note",
+        "notes": "Pizza",
+        "enteredBy": "py-nightscout",
+        "created_at": "2017-03-07T09:40:00Z",
+    }
+    server.returns(
+        TREATMENTS_PATH,
+        [
+            {"_id": "58be816483ab6d6632419690", **treatment},
+            {"_id": "58be816483ab6d6632419691", **note},
+        ],
+        method="POST",
+    )
+    treatments = await api.post_treatments([treatment, note])
+    assert 2 == len(treatments)
+    assert "Meal Bolus" == treatments[0].eventType
+    assert 30 == treatments[0].carbs
+    assert "Pizza" == treatments[1].notes
+    timestamp = datetime(2017, 3, 7, 9, 38, 35, tzinfo=tzutc())
+    assert timestamp == treatments[0].created_at
+    assert 1 == len(server.requests)
+    assert [treatment, note] == server.requests[0]["json"]
+
+
+@pytest.mark.asyncio
+async def test_post_treatment_with_secret(server):
+    api = nightscout.Api(server.url, api_secret="secret")
+    treatment = {
+        "eventType": "Correction Bolus",
+        "insulin": 1.5,
+        "created_at": "2017-03-07T09:38:35Z",
+    }
+    server.returns(
+        TREATMENTS_PATH,
+        [{"_id": "58be816483ab6d6632419692", **treatment}],
+        method="POST",
+    )
+    result = await api.post_treatment(treatment)
+    assert "Correction Bolus" == result.eventType
+    assert 1.5 == result.insulin
+    assert (
+        "e5e9fa1ba31ecd1ae84f75caaa474f3a663f05f4"
+        == server.requests[0]["headers"]["api-secret"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_post_treatment_error(api: nightscout.Api, server):
+    from aiohttp import ClientResponseError
+
+    server.returns(TREATMENTS_PATH, {}, method="POST", status=401)
+    with pytest.raises(ClientResponseError):
+        await api.post_treatment(
+            {"eventType": "Note", "created_at": "2017-03-07T09:38:35Z"}
+        )
+
+
+@pytest.mark.asyncio
+async def test_post_treatment_empty_response(api: nightscout.Api, server):
+    """An empty reply raises a clear error instead of an IndexError."""
+    from aiohttp import ClientPayloadError
+
+    server.returns(TREATMENTS_PATH, [], method="POST")
+    with pytest.raises(ClientPayloadError):
+        await api.post_treatment(
+            {"eventType": "Note", "created_at": "2017-03-07T09:38:35Z"}
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+async def test_post_treatment_refuses_redirect(status):
+    """A redirected POST must fail instead of following the redirect."""
+    from aiohttp import ClientResponseError, web
+    from aiohttp.test_utils import TestServer
+
+    hits = []
+
+    async def redirect(request):
+        hits.append(f"{request.method} {request.path}")
+        return web.Response(status=status, headers={"Location": "/elsewhere"})
+
+    async def elsewhere(request):
+        hits.append(f"{request.method} {request.path}")
+        return web.json_response([{"eventType": "Note"}])
+
+    app = web.Application()
+    app.router.add_post(TREATMENTS_PATH, redirect)
+    app.router.add_route("*", "/elsewhere", elsewhere)
+    async with TestServer(app) as test_server:
+        api = nightscout.Api(str(test_server.make_url("/")), api_secret="secret")
+        with pytest.raises(ClientResponseError) as err:
+            await api.post_treatment(
+                {"eventType": "Note", "created_at": "2017-03-07T09:38:35Z"}
+            )
+    assert status == err.value.status
+    assert [f"POST {TREATMENTS_PATH}"] == hits
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "created_at",
+    [None, "not a time", "2017-03-07T09:38:35", 1488879515],
+    ids=["missing", "unreadable", "no-timezone", "not-a-string"],
+)
+async def test_post_treatments_requires_created_at(
+    api: nightscout.Api, server, created_at
+):
+    """Every entry needs created_at with a timezone; nothing is sent otherwise."""
+    good = {"eventType": "Note", "created_at": "2017-03-07T09:38:35Z"}
+    bad = {"eventType": "Note"}
+    if created_at is not None:
+        bad["created_at"] = created_at
+    with pytest.raises(ValueError):
+        await api.post_treatments([good, bad])
+    assert not server.requests
+
+
+def test_treatment_insulin_injections():
+    raw = '[{"insulin": "Humalog", "units": 5}]'
+    t = nightscout.Treatment(eventType="Correction Bolus", insulin=5, insulinInjections=raw)
+    assert t.insulinInjections == raw
+    assert nightscout.Treatment(eventType="Note").insulinInjections is None
